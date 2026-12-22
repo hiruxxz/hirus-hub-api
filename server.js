@@ -1,0 +1,16 @@
+require('dotenv').config();
+const express=require('express');
+const mongoose=require('mongoose');
+const crypto=require('crypto');
+const cors=require('cors');
+const app=express();
+app.use(express.json());
+app.use(cors());
+mongoose.connect(process.env.MONGO_URI).then(()=>console.log('MongoDB OK')).catch(e=>console.error(e.message));
+const KeySchema=new mongoose.Schema({key:{type:String,required:true,unique:true},hub:{type:String,enum:['oasis','oblivion'],required:true},type:{type:String,enum:['normal','lifetime'],default:'normal'},hwid:{type:String,default:null},expiresAt:{type:Date,default:null},createdAt:{type:Date,default:Date.now}});
+const KeyModel=mongoose.model('Key',KeySchema);
+const genKey=p=>p+'-'+crypto.randomBytes(6).toString('hex').toUpperCase();
+app.post('/api/admin/generate-lifetime',async(req,res)=>{if(req.headers['x-admin-secret']!==process.env.ADMIN_SECRET)return res.status(403).json({error:'Negado'});const{hub}=req.body;if(!['oasis','oblivion'].includes(hub))return res.status(400).json({error:'Hub invalido'});const key=genKey(hub==='oasis'?'OASIS-LT':'OBLIVION-LT');await KeyModel.create({key,hub,type:'lifetime',expiresAt:null});res.json({success:true,key,hub,type:'lifetime'});});
+app.get('/api/get-key/:hub',async(req,res)=>{const hub=req.params.hub.toLowerCase();if(!['oasis','oblivion'].includes(hub))return res.status(400).send('Hub invalido');const expiresAt=new Date(Date.now()+86400000);const key=genKey(hub==='oasis'?'OASIS':'OBLIVION');await KeyModel.create({key,hub,type:'normal',expiresAt});res.send('<h2>Hirus Hub - '+hub.toUpperCase()+'</h2><p>'+key+'</p>');});
+app.post('/api/verify',async(req,res)=>{const{key,hwid,hub}=req.body;const k=await KeyModel.findOne({key:(key||'').trim(),hub:(hub||'').toLowerCase()});if(!k)return res.json({valid:false,message:'Key invalida'});if(k.type==='normal'&&Date.now()>k.expiresAt.getTime())return res.json({valid:false,message:'Key expirada'});if(!k.hwid){k.hwid=hwid;await k.save();}else if(k.hwid!==hwid)return res.json({valid:false,message:'HWID diferente'});res.json({valid:true,message:k.type==='lifetime'?'Lifetime OK':'Key OK',type:k.type});});
+app.listen(process.env.PORT||3000,()=>console.log('API OK'));
